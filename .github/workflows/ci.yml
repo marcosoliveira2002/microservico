@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, tipos e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-pw
+          POSTGRES_DB: microservico
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://app_runtime:ci-app-pw@localhost:5432/microservico_test
+      TEST_MIGRATION_DATABASE_URL: postgresql://postgres:ci-postgres-pw@localhost:5432/microservico_test
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+
+      - name: Formatação
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Tipos
+        run: npm run typecheck
+      - name: Testes unitários (com cobertura)
+        run: npm run test:cov
+
+      - name: Prepara roles de menor privilégio no Postgres
+        run: |
+          id="${{ job.services.postgres.id }}"
+          docker cp docker/postgres/init/01-init.sh "$id":/tmp/01-init.sh
+          docker exec -e POSTGRES_USER=postgres -e POSTGRES_DB=microservico \
+            -e APP_DB_USER=app_runtime -e APP_DB_PASSWORD=ci-app-pw \
+            "$id" sh /tmp/01-init.sh
+
+      - name: Testes e2e (gRPC + Postgres)
+        run: npm run test:e2e
+
+      - name: Auditoria de dependências de produção
+        run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Imagem de produção + scan
+    runs-on: ubuntu-latest
+    needs: quality
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build (target production)
+        run: docker build --target production -t microservico:ci .
+
+      - name: Scan de vulnerabilidades (Trivy)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+            image --exit-code 1 --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed microservico:ci

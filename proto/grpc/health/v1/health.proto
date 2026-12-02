@@ -1,0 +1,25 @@
+// Protocolo padrão de health check do gRPC:
+// https://github.com/grpc/grpc/blob/master/doc/health-checking.md
+// Compatível com probes gRPC nativas do Kubernetes e com grpc_health_probe.
+syntax = "proto3";
+
+package grpc.health.v1;
+
+message HealthCheckRequest {
+  string service = 1;
+}
+
+message HealthCheckResponse {
+  enum ServingStatus {
+    UNKNOWN = 0;
+    SERVING = 1;
+    NOT_SERVING = 2;
+    SERVICE_UNKNOWN = 3; // Usado apenas pelo método Watch.
+  }
+  ServingStatus status = 1;
+}
+
+service Health {
+  rpc Check(HealthCheckRequest) returns (HealthCheckResponse);
+  rpc Watch(HealthCheckRequest) returns (stream HealthCheckResponse);
+}

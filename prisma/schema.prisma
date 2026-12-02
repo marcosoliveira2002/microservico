@@ -1,0 +1,40 @@
+// Schema Prisma do microserviço.
+// A URL de conexão NÃO fica aqui (Prisma 7): o CLI lê `prisma.config.ts`
+// e a aplicação usa o driver adapter `@prisma/adapter-pg` com DATABASE_URL.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ExampleStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Entidade de exemplo. Copie o padrão (auditoria, versão e soft delete) para novos modelos.
+model Example {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  name        String        @db.VarChar(120)
+  description String?       @db.VarChar(1000)
+  status      ExampleStatus @default(ACTIVE)
+  /// Controle de concorrência otimista: incrementado a cada alteração.
+  version     Int           @default(1)
+  createdBy   String        @map("created_by") @db.VarChar(256)
+  updatedBy   String?       @map("updated_by") @db.VarChar(256)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Soft delete: registros com deletedAt preenchido são ignorados pelas consultas.
+  deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(3)
+
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([status])
+  @@map("examples")
+}

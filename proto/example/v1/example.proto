@@ -1,0 +1,89 @@
+// Contrato de exemplo do microserviço.
+//
+// Copie este arquivo para criar novos domínios (ex.: proto/<dominio>/v1/<dominio>.proto).
+// Regras de evolução do contrato (compatibilidade com o BFF):
+//   - Nunca reutilize ou altere o número de um campo; marque removidos como `reserved`.
+//   - Mudanças incompatíveis exigem um novo pacote versionado (ex.: example.v2).
+//
+// Autenticação: todo RPC exige o metadata `authorization: Bearer <access_token>`,
+// repassado pelo BFF (o mesmo token recebido do front via cookie).
+// Correlação: envie `x-request-id` para rastrear a requisição entre serviços.
+syntax = "proto3";
+
+package example.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+service ExampleService {
+  // Permissão exigida: example:write
+  rpc CreateExample(CreateExampleRequest) returns (Example);
+  // Permissão exigida: example:read
+  rpc GetExample(GetExampleRequest) returns (Example);
+  // Permissão exigida: example:read
+  rpc ListExamples(ListExamplesRequest) returns (ListExamplesResponse);
+  // Permissão exigida: example:write (com controle de concorrência otimista via `version`)
+  rpc UpdateExample(UpdateExampleRequest) returns (Example);
+  // Permissão exigida: example:delete (soft delete, com controle de concorrência via `version`)
+  rpc DeleteExample(DeleteExampleRequest) returns (google.protobuf.Empty);
+}
+
+enum ExampleStatus {
+  EXAMPLE_STATUS_UNSPECIFIED = 0;
+  EXAMPLE_STATUS_ACTIVE = 1;
+  EXAMPLE_STATUS_INACTIVE = 2;
+}
+
+message Example {
+  string id = 1;
+  string name = 2;
+  optional string description = 3;
+  ExampleStatus status = 4;
+  int32 version = 5;
+  string created_by = 6;
+  optional string updated_by = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message CreateExampleRequest {
+  string name = 1;
+  optional string description = 2;
+  // Opcional: padrão EXAMPLE_STATUS_ACTIVE.
+  ExampleStatus status = 3;
+}
+
+message GetExampleRequest {
+  string id = 1;
+}
+
+message ListExamplesRequest {
+  // 1..100 (padrão 20).
+  int32 page_size = 1;
+  // Token opaco retornado em `next_page_token` da página anterior.
+  string page_token = 2;
+  // Filtro opcional por status.
+  ExampleStatus status = 3;
+  // Busca parcial (case-insensitive) por nome.
+  string search = 4;
+}
+
+message ListExamplesResponse {
+  repeated Example items = 1;
+  // Vazio quando não há mais páginas.
+  string next_page_token = 2;
+}
+
+message UpdateExampleRequest {
+  string id = 1;
+  // Versão atual conhecida pelo cliente; se divergir, retorna ABORTED.
+  int32 version = 2;
+  optional string name = 3;
+  optional string description = 4;
+  ExampleStatus status = 5;
+}
+
+message DeleteExampleRequest {
+  string id = 1;
+  int32 version = 2;
+}

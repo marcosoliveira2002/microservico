@@ -1,0 +1,149 @@
+# Ambiente de DESENVOLVIMENTO — tudo roda em containers (não precisa de Node na máquina).
+#
+#   docker compose up --build --watch        # sobe banco + migrations + app com hot reload
+#   docker compose run --rm tools npm test   # testes, lint, prisma etc. (ver README)
+#
+name: microservico
+
+x-app-env: &app-env
+  env_file:
+    - path: .env
+      required: true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-microservico}
+      APP_DB_USER: ${APP_DB_USER:-app_runtime}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?defina APP_DB_PASSWORD no .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      # Exposto apenas no localhost da máquina (nunca 0.0.0.0).
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Aplica as migrations pendentes e termina (mesmo papel de um Job/initContainer em produção).
+  migrate:
+    <<: *app-env
+    build:
+      context: .
+      target: migrator
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    <<: *app-env
+    build:
+      context: .
+      target: development
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${GRPC_PORT:-50051}:50051"
+      - "127.0.0.1:9229:9229" # debugger (npm run start:debug)
+    security_opt:
+      - no-new-privileges:true
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+          ignore:
+            - generated/
+            - "**/*.spec.ts"
+        - action: sync+restart
+          path: ./proto
+          target: /app/proto
+        - action: rebuild
+          path: ./package-lock.json
+        - action: rebuild
+          path: ./prisma/schema.prisma
+
+  # Caixa de ferramentas: npm test/lint, prisma migrate dev, geração de token etc.
+  # O projeto é montado em /app (arquivos gerados, ex. migrations, voltam para a máquina).
+  tools:
+    <<: *app-env
+    profiles: ["tools"]
+    build:
+      context: .
+      target: development
+    user: node
+    working_dir: /app
+    entrypoint: ["sh", "/app/scripts/tools-entrypoint.sh"]
+    command: ["sh"]
+    volumes:
+      - .:/app
+      - /app/node_modules # mantém o node_modules (Linux) da imagem
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Cliente gRPC de linha de comando (para testar o serviço manualmente).
+  grpcurl:
+    profiles: ["tools"]
+    image: fullstorydev/grpcurl:v1.9.3-alpine
+    user: "1000:1000" # mesmo uid de quem gera os certificados (scripts/gen-dev-certs.sh)
+    volumes:
+      - ./proto:/proto:ro
+      - ./certs:/certs:ro
+
+  # Imagem de PRODUÇÃO rodando localmente com o mesmo hardening recomendado para o cluster:
+  # NODE_ENV=production, mTLS (só o BFF entra), filesystem somente leitura, sem capabilities.
+  #   1) docker compose run --rm tools sh scripts/gen-dev-certs.sh
+  #   2) defina PROD_LIKE_JWT_SECRET no .env (openssl rand -base64 48)
+  #   3) docker compose --profile prod up --build app-prod
+  app-prod:
+    <<: *app-env
+    profiles: ["prod"]
+    build:
+      context: .
+      target: production
+    image: microservico:local
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: info
+      LOG_PRETTY: "false"
+      GRPC_REFLECTION: "false"
+      GRPC_TLS_MODE: mtls
+      GRPC_TLS_CERT_PATH: /certs/server.crt
+      GRPC_TLS_KEY_PATH: /certs/server.key
+      GRPC_TLS_CA_PATH: /certs/ca.crt
+      GRPC_TLS_ALLOWED_CLIENT_CNS: bff
+      AUTH_JWT_SECRET: ${PROD_LIKE_JWT_SECRET:-}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1
+    ports:
+      - "127.0.0.1:50052:50051"
+    volumes:
+      - ./certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

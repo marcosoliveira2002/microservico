@@ -1,0 +1,21 @@
+# Nunca enviar para o contexto de build
+.git
+.github
+node_modules
+dist
+coverage
+src/generated
+.env
+.env.*
+!.env.example
+certs
+*.pem
+*.key
+*.crt
+*.log
+*.tsbuildinfo
+Dockerfile
+docker-compose*.yml
+README.md
+.vscode
+.idea

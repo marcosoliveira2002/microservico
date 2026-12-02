@@ -1,0 +1,5 @@
+# Garante LF em todos os arquivos de texto (scripts rodam em containers Linux)
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.jpg binary
